@@ -1,0 +1,28 @@
+[Unit]
+Description=LAN presence monitor
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+EnvironmentFile=/etc/lan-monitor/monitor.env
+ExecStart=/usr/bin/python3 /opt/lan-monitor/monitor.py run --interface ${LAN_MONITOR_INTERFACE} --network ${LAN_MONITOR_SUBNET} --anchor ${LAN_MONITOR_REFERENCE}
+Restart=on-failure
+RestartSec=10s
+DynamicUser=yes
+User=lan-monitor
+StateDirectory=lan-monitor
+StateDirectoryMode=0700
+UMask=0077
+Environment=PYTHONUNBUFFERED=1
+LoadCredential=devices.json:/etc/lan-monitor/devices.json
+AmbientCapabilities=CAP_NET_RAW
+CapabilityBoundingSet=CAP_NET_RAW
+NoNewPrivileges=yes
+RestrictAddressFamilies=AF_UNIX AF_NETLINK AF_PACKET
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+
+[Install]
+WantedBy=multi-user.target

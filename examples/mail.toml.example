@@ -1,0 +1,5 @@
+host = "smtp.example.net"
+port = 587
+tls = "starttls"
+sender = "monitor@example.net"
+recipient = "recipient@example.net"
