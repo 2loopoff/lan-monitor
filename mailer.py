@@ -24,7 +24,6 @@ from mail_content import alert_content, digest_content, render
 from monitor import TIME_ZONE, load_devices
 
 
-ALERT_INTERVAL = 3600
 DIGEST_PERIOD = timedelta(hours=12)
 WEEKLY_PERIOD = timedelta(weeks=1)
 
@@ -146,27 +145,19 @@ def presence_sessions(db, start, end):
     return by_mac
 
 
-def deliver_alert(events_db, state, settings, password, now, last_event, last_attempt):
-    if last_attempt is not None and now - last_attempt < ALERT_INTERVAL:
-        return
+def deliver_alerts(events_db, state, settings, password, last_event):
     pending = events_db.execute("""
         SELECT id, observed_at, ip, mac FROM events
-        WHERE id > ? AND new_unknown = 1 ORDER BY id
+        WHERE id > ? AND urgent_unknown = 1 ORDER BY id
         """, (last_event,)).fetchall()
-    if not pending:
-        return
-
-    first, last = pending[0], pending[-1]
-    identity = f"alert:{first[0]}:{first[1]}:{last[0]}"
-    message = build_message(settings, alert_content(pending), identity=identity)
-    # Reserve the slot before SMTP so a crash after acceptance cannot send again in this hour.
-    with state:
-        state.execute("UPDATE schedule SET last_alert_attempt = ? WHERE id = 1", (now,))
-    send_message(settings, password, message)
-    with state:
-        state.execute("UPDATE cursor SET last_event = ? WHERE id = 1", (last[0],))
-        state.execute("UPDATE schedule SET last_alert_attempt = ? WHERE id = 1", (time.time(),))
-    print(f"SMTP accepted one alert for {len(pending)} device(s), through event {last[0]}", flush=True)
+    for event in pending:
+        event_id, observed_at, _, _ = event
+        identity = f"alert:{event_id}:{observed_at}:{event_id}"
+        message = build_message(settings, alert_content(event), identity=identity)
+        send_message(settings, password, message)
+        with state:
+            state.execute("UPDATE cursor SET last_event = ? WHERE id = 1", (event_id,))
+        print(f"SMTP accepted the alert for event {event_id}", flush=True)
 
 
 def deliver_unknown_digest(events_db, state, settings, password, last_end):
@@ -208,7 +199,6 @@ def deliver(events_path, cursor_path, settings, password, labels):
             cursor_db.execute("""
                 CREATE TABLE IF NOT EXISTS schedule (
                     id INTEGER PRIMARY KEY CHECK (id = 1),
-                    last_alert_attempt REAL,
                     last_digest_end INTEGER NOT NULL,
                     last_weekly_end INTEGER
                 )
@@ -226,7 +216,7 @@ def deliver(events_path, cursor_path, settings, password, labels):
             boundary = digest_boundary(now)
             weekly_end = weekly_boundary(now)
             saved = cursor_db.execute("SELECT last_event FROM cursor WHERE id = 1").fetchone()
-            state = cursor_db.execute("SELECT last_alert_attempt, last_digest_end, last_weekly_end FROM schedule WHERE id = 1").fetchone()
+            state = cursor_db.execute("SELECT last_digest_end, last_weekly_end FROM schedule WHERE id = 1").fetchone()
             with cursor_db:
                 if saved is None:
                     last_event = events_db.execute("SELECT COALESCE(MAX(id), 0) FROM events").fetchone()[0]
@@ -235,16 +225,14 @@ def deliver(events_path, cursor_path, settings, password, labels):
                 else:
                     last_event = saved[0]
                 if state is None:
-                    last_sent = events_db.execute("SELECT observed_at FROM events WHERE id = ? AND new_unknown = 1",
-                                                  (last_event,)).fetchone() if saved else None
-                    state = (last_sent[0] if last_sent else None, boundary, weekly_end)
-                    cursor_db.execute("INSERT INTO schedule VALUES (1, ?, ?, ?)", state)
-                elif state[2] is None:
-                    state = (*state[:2], weekly_end)
+                    state = (boundary, weekly_end)
+                    cursor_db.execute("INSERT INTO schedule (id, last_digest_end, last_weekly_end) VALUES (1, ?, ?)", state)
+                elif state[1] is None:
+                    state = (state[0], weekly_end)
                     cursor_db.execute("UPDATE schedule SET last_weekly_end = ? WHERE id = 1", (weekly_end,))
 
-            last_attempt, last_end, last_weekly = state
-            deliver_alert(events_db, cursor_db, settings, password, now, last_event, last_attempt)
+            last_end, last_weekly = state
+            deliver_alerts(events_db, cursor_db, settings, password, last_event)
             if last_end < boundary:
                 deliver_unknown_digest(events_db, cursor_db, settings, password, last_end)
             if last_weekly < weekly_end:
@@ -255,7 +243,7 @@ def deliver(events_path, cursor_path, settings, password, labels):
 def example_message(settings, kind):
     now = time.time()
     if kind == "alert":
-        content = alert_content([(1, now, "10.42.0.42", "02:00:00:00:00:42")])
+        content = alert_content((1, now, "10.42.0.42", "02:00:00:00:00:42"))
     elif kind == "unknown":
         end = digest_boundary(now)
         start = shift_window(end, -DIGEST_PERIOD)

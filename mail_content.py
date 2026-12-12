@@ -31,13 +31,11 @@ def duration(seconds):
     return f"{hours} ч {minutes:02} мин" if minutes else f"{hours} ч"
 
 
-def alert_content(events):
-    title = "Новое устройство в локальной сети" if len(events) == 1 else "Новые устройства в локальной сети"
-    sections = []
-    for _, observed_at, ip, mac in events:
-        local_time = datetime.fromtimestamp(observed_at, TIME_ZONE)
-        sections.append((f"🕒 {local_time:%d.%m %H:%M %Z} · IP {ip} · MAC {mac}", []))
-    return Content(f"🚨 {title}", "", sections)
+def alert_content(event):
+    _, observed_at, ip, mac = event
+    local_time = datetime.fromtimestamp(observed_at, TIME_ZONE)
+    detail = f"🕒 {local_time:%d.%m %H:%M %Z} · IP {ip} · MAC {mac}"
+    return Content("🚨 Новое устройство в локальной сети", "", [(detail, [])])
 
 
 def session_label(start, end):

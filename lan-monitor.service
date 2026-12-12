@@ -5,8 +5,9 @@ Wants=network-online.target
 
 [Service]
 Type=simple
+Environment=LAN_MONITOR_INTERVAL=15 LAN_MONITOR_UNKNOWN_SILENCE=300
 EnvironmentFile=/etc/lan-monitor/monitor.env
-ExecStart=/usr/bin/python3 /opt/lan-monitor/monitor.py run --interface ${LAN_MONITOR_INTERFACE} --network ${LAN_MONITOR_SUBNET} --anchor ${LAN_MONITOR_REFERENCE}
+ExecStart=/usr/bin/python3 /opt/lan-monitor/monitor.py run --interface ${LAN_MONITOR_INTERFACE} --network ${LAN_MONITOR_SUBNET} --anchor ${LAN_MONITOR_REFERENCE} --interval ${LAN_MONITOR_INTERVAL} --unknown-silence ${LAN_MONITOR_UNKNOWN_SILENCE}
 Restart=on-failure
 RestartSec=10s
 DynamicUser=yes

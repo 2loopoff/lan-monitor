@@ -12,4 +12,5 @@ devices.json
 monitor.env
 mail.toml
 smtp-password
+alert-ready
 .env

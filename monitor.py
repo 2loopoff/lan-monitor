@@ -25,9 +25,10 @@ ARP_TYPE = 0x0806
 ARP_IPV4 = (1, 0x0800, 6, 4)
 BROADCAST = b"\xff" * 6
 PRIVATE_NETWORKS = tuple(IPv4Network(block) for block in ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16"))
-DEFAULT_INTERVAL = 20
+DEFAULT_INTERVAL = 15
 DEFAULT_OFFLINE_AFTER = 120
 DEFAULT_STALE_AFTER = 60
+DEFAULT_UNKNOWN_SILENCE = 300
 TIME_ZONE = ZoneInfo(os.environ.get("LAN_MONITOR_TIMEZONE", "UTC"))
 
 SCHEMA = """
@@ -49,7 +50,8 @@ CREATE TABLE IF NOT EXISTS events (
     kind TEXT NOT NULL CHECK (kind IN ('appeared', 'disappeared')),
     mac TEXT NOT NULL REFERENCES devices(mac),
     ip TEXT NOT NULL,
-    new_unknown INTEGER NOT NULL CHECK (new_unknown IN (0, 1))
+    new_unknown INTEGER NOT NULL CHECK (new_unknown IN (0, 1)),
+    urgent_unknown INTEGER NOT NULL DEFAULT 0 CHECK (urgent_unknown IN (0, 1))
 );
 CREATE INDEX IF NOT EXISTS events_by_mac ON events (mac, id);
 CREATE TABLE IF NOT EXISTS presence_sessions (
@@ -172,7 +174,20 @@ def scan(interface, network, anchor, hints):
     return {mac: str(ip) for mac, ip in seen.items()}
 
 
-def record_scan(db, seen, labels, timestamp, offline_after, max_gap, reset_coverage=False):
+def initialize_database(db):
+    db.executescript(SCHEMA)
+    with db:
+        db.execute("BEGIN IMMEDIATE")
+        columns = {row[1] for row in db.execute("PRAGMA table_info(events)")}
+        if "urgent_unknown" not in columns:
+            db.execute("ALTER TABLE events ADD COLUMN urgent_unknown INTEGER NOT NULL DEFAULT 0 CHECK (urgent_unknown IN (0, 1))")
+            db.execute("UPDATE events SET urgent_unknown = 1 WHERE new_unknown = 1")
+        db.execute("CREATE INDEX IF NOT EXISTS urgent_events_by_id ON events (id) WHERE urgent_unknown = 1")
+
+
+def record_scan(db, seen, labels, timestamp, offline_after, max_gap, reset_coverage=False,
+                unknown_silence=DEFAULT_UNKNOWN_SILENCE):
+    alert_ready = False
     with db:
         db.execute("BEGIN IMMEDIATE")
         previous = db.execute("SELECT observed_at, continuous_since FROM observation WHERE id = 1").fetchone()
@@ -196,6 +211,10 @@ def record_scan(db, seen, labels, timestamp, offline_after, max_gap, reset_cover
         devices = {row[0]: row[1:] for row in db.execute("SELECT mac, ip, last_seen, online FROM devices")}
         for mac, ip in sorted(seen.items()):
             existing = devices.get(mac)
+            first_unknown = existing is None and mac not in labels
+            returned_unknown = (existing is not None and mac not in labels
+                                and timestamp - max(existing[1], continuous_since) >= unknown_silence)
+            urgent = first_unknown or returned_unknown
             db.execute("""
                 INSERT INTO devices VALUES (?, ?, ?, ?, 1)
                 ON CONFLICT(mac) DO UPDATE SET ip = excluded.ip, last_seen = excluded.last_seen, online = 1
@@ -204,17 +223,22 @@ def record_scan(db, seen, labels, timestamp, offline_after, max_gap, reset_cover
                 INSERT INTO presence_sessions (mac, started_at, last_seen, is_open) VALUES (?, ?, ?, 1)
                 ON CONFLICT(mac) WHERE is_open = 1 DO UPDATE SET last_seen = excluded.last_seen
                 """, (mac, timestamp, timestamp))
-            if existing is None or not existing[2]:
-                db.execute("INSERT INTO events VALUES (NULL, ?, 'appeared', ?, ?, ?)",
-                           (timestamp, mac, ip, int(existing is None and mac not in labels)))
+            if existing is None or not existing[2] or urgent:
+                db.execute("""
+                    INSERT INTO events (observed_at, kind, mac, ip, new_unknown, urgent_unknown)
+                    VALUES (?, 'appeared', ?, ?, ?, ?)
+                    """, (timestamp, mac, ip, int(first_unknown), int(urgent)))
+            alert_ready |= urgent
 
         for mac, (ip, last_seen, online) in devices.items():
             absence = timestamp - max(last_seen, continuous_since)
             if online and mac not in seen and absence >= offline_after:
                 db.execute("UPDATE devices SET online = 0 WHERE mac = ?", (mac,))
-                db.execute("INSERT INTO events VALUES (NULL, ?, 'disappeared', ?, ?, 0)", (timestamp, mac, ip))
+                db.execute("INSERT INTO events (observed_at, kind, mac, ip, new_unknown) VALUES (?, 'disappeared', ?, ?, 0)",
+                           (timestamp, mac, ip))
 
         db.execute("INSERT OR REPLACE INTO observation VALUES (1, ?, ?)", (timestamp, continuous_since))
+    return alert_ready
 
 
 def run(args):
@@ -225,13 +249,21 @@ def run(args):
         raise ValueError("The reference host must be a usable address in the selected subnet")
     if args.interval < 5 or args.offline_after < 2 * args.interval:
         raise ValueError("Use an interval of at least five seconds and an absence threshold of two intervals or more")
+    if args.unknown_silence <= 0:
+        raise ValueError("The repeat-alert silence must be positive")
 
     args.db.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    alert_marker = args.db.parent / "alert-ready"
     with args.db.with_suffix(".lock").open("a") as lock, closing(sqlite3.connect(args.db)) as db:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         db.execute("PRAGMA journal_mode = WAL")
         db.execute("PRAGMA foreign_keys = ON")
-        db.executescript(SCHEMA)
+        initialize_database(db)
+        if not alert_marker.exists():
+            try:
+                alert_marker.touch()
+            except OSError as error:
+                logging.warning("Unable to initialize the mail trigger: %s", error)
         hints.update({mac: IPv4Address(ip) for mac, ip in db.execute("SELECT mac, ip FROM devices") if mac in labels})
         interrupted = True
         last_error = None
@@ -246,7 +278,13 @@ def run(args):
                 last_error = message
                 interrupted = True
             else:
-                record_scan(db, seen, labels, time.time(), args.offline_after, 2 * args.interval, interrupted)
+                observed_at = time.time()
+                if record_scan(db, seen, labels, observed_at, args.offline_after, 2 * args.interval,
+                               interrupted, args.unknown_silence):
+                    try:
+                        alert_marker.write_text(f"{observed_at}\n", encoding="ascii")
+                    except OSError as error:
+                        logging.warning("Unable to wake the mail service: %s", error)
                 hints.update({mac: IPv4Address(ip) for mac, ip in seen.items() if mac in labels})
                 if interrupted:
                     logging.info("Observation available on %s; %d devices seen", args.interface, len(seen))
@@ -301,6 +339,7 @@ def events(db, labels, args):
         event["observed_at"] = formatted_time(event["observed_at"])
         event["name"] = labels.get(event["mac"])
         event["new_unknown"] = bool(event["new_unknown"])
+        event["urgent_unknown"] = bool(event.get("urgent_unknown", event["new_unknown"]))
         result.append(event)
     return result
 
@@ -317,6 +356,8 @@ def main():
     monitor.add_argument("--anchor", required=True, type=IPv4Address)
     monitor.add_argument("--interval", type=int, default=DEFAULT_INTERVAL)
     monitor.add_argument("--offline-after", type=int, default=DEFAULT_OFFLINE_AFTER)
+    monitor.add_argument("--unknown-silence", type=int, default=DEFAULT_UNKNOWN_SILENCE,
+                         help="Seconds since the last observation before an unlabeled MAC can alert again")
     current = commands.add_parser("status")
     current.add_argument("--stale-after", type=int, default=DEFAULT_STALE_AFTER)
     history = commands.add_parser("events")

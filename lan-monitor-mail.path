@@ -1,0 +1,8 @@
+[Unit]
+Description=Wake LAN email delivery on an urgent event
+
+[Path]
+PathChanged=/var/lib/lan-monitor/alert-ready
+
+[Install]
+WantedBy=paths.target

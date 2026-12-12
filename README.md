@@ -4,7 +4,7 @@ Monitor devices on a local IPv4 segment from a Linux host. The monitor records n
 
 ## What it records
 
-- The monitor checks one private IPv4 subnet of at most 256 addresses every 20 seconds. It uses MAC addresses to retain device identity across IP changes.
+- By default, the monitor checks one private IPv4 subnet of at most 256 addresses every 15 seconds. It uses MAC addresses to retain device identity across IP changes.
 - SQLite stores the events and observed presence intervals. A device is marked absent after two minutes without a response during continuous monitoring.
 - Both wired and wireless devices can appear if they share the monitored segment and answer ARP. Sleeping devices can miss probes. Presence intervals are estimates based on responses.
 
@@ -19,14 +19,16 @@ sudo install -m 0644 monitor.py mailer.py mail_content.py /opt/lan-monitor/
 sudo install -m 0600 examples/monitor.env.example /etc/lan-monitor/monitor.env
 sudo install -m 0600 examples/devices.example.json /etc/lan-monitor/devices.json
 sudoedit /etc/lan-monitor/monitor.env /etc/lan-monitor/devices.json
-sudo install -m 0644 lan-monitor.service lan-monitor-mail.service lan-monitor-mail.timer /etc/systemd/system/
+sudo install -m 0644 lan-monitor.service lan-monitor-mail.service lan-monitor-mail.path lan-monitor-mail.timer /etc/systemd/system/
 sudo systemctl daemon-reload
 sudo systemctl enable --now lan-monitor.service
 ```
 
 In `monitor.env`, set the interface, subnet, and an always-on reference device on that segment, usually the gateway. A failed reference check pauses presence updates until observation resumes. Set `LAN_MONITOR_TIMEZONE` to an IANA timezone for report scheduling and display. The default is UTC.
 
-In `devices.json`, replace the example MAC addresses and labels with your own, or start with an empty object. An optional `ip` field lets the monitor try that address first. Restart `lan-monitor.service` after changing the monitor configuration or labels.
+`LAN_MONITOR_INTERVAL` sets the number of seconds between scans. `LAN_MONITOR_UNKNOWN_SILENCE` sets how many seconds an unlabeled MAC must go unseen before a return generates another alert. The example uses `15` and `300`, respectively.
+
+In `/etc/lan-monitor/devices.json`, use MAC addresses as keys and device labels as values. A value can also be an object with a `name` and an optional `ip` hint. Replace the sample entries or start with an empty object. Restart `lan-monitor.service` after changing the configuration or labels. [Example device configuration](examples/devices.example.json)
 
 ## Status and history
 
@@ -47,9 +49,13 @@ sudo install -m 0600 examples/mail.toml.example /etc/lan-monitor/mail.toml
 sudoedit /etc/lan-monitor/mail.toml
 sudo sh -c 'umask 077; systemd-ask-password "SMTP application password" > /etc/lan-monitor/smtp-password'
 sudo python3 /opt/lan-monitor/mailer.py --test
-sudo systemctl enable --now lan-monitor-mail.timer
+sudo systemctl enable --now lan-monitor-mail.path lan-monitor-mail.timer
 ```
 
-The timer checks the journal about every 30 seconds. It sends at most one urgent email per hour and batches any additional new addresses. Repeated appearances of the same MAC stay in the journal. At 09:00 and 21:00 it sends a 12-hour report only when the interval contains a newly observed, unlabeled MAC. The weekly presence report is sent Sunday at 12:00. All report times follow the configured timezone.
+After a scan finds an unlabeled MAC for the first time, the monitor wakes the mail service and queues a separate email for that MAC. An unlabeled MAC that returns after the configured silence period can trigger another email. The fallback timer checks the queue about every 15 seconds.
+
+At 09:00 and 21:00 the mail service sends a 12-hour report only when the interval contains a first-ever observation of an unlabeled MAC. The weekly presence report is sent Sunday at 12:00. All report times follow the configured timezone.
 
 The first mail run establishes a baseline from the existing event log. Email templates are in `mail_content.py`.
+
+When upgrading an existing installation, copy the updated files and reload systemd. Restart the monitor first so it can migrate the SQLite journal, then restart the mail timer and enable the mail path unit.
