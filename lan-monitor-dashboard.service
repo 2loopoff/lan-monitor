@@ -1,0 +1,30 @@
+[Unit]
+Description=LAN monitor dashboard
+Wants=network-online.target
+After=network-online.target lan-monitor.service
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/python3 /opt/lan-monitor/dashboard.py --bind ${LAN_MONITOR_ADDRESS} --lan ${LAN_MONITOR_SUBNET} --port ${LAN_MONITOR_HTTP_PORT}
+User=lan-monitor
+DynamicUser=yes
+StateDirectory=lan-monitor
+StateDirectoryMode=0700
+UMask=0077
+Environment=PYTHONDONTWRITEBYTECODE=1
+Environment=LAN_MONITOR_HTTP_PORT=80
+EnvironmentFile=/etc/lan-monitor/monitor.env
+LoadCredential=devices.json:/etc/lan-monitor/devices.json
+AmbientCapabilities=CAP_NET_BIND_SERVICE
+CapabilityBoundingSet=CAP_NET_BIND_SERVICE
+NoNewPrivileges=yes
+RestrictAddressFamilies=AF_UNIX AF_INET
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+TasksMax=32
+Restart=on-failure
+RestartSec=10s
+
+[Install]
+WantedBy=multi-user.target

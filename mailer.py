@@ -21,7 +21,7 @@ import time
 import tomllib
 
 from mail_content import alert_content, digest_content, render
-from monitor import TIME_ZONE, load_devices
+from monitor import TIME_ZONE, known_devices
 
 
 DIGEST_PERIOD = timedelta(hours=12)
@@ -72,9 +72,9 @@ def build_message(settings, content=None, *, identity=None, example=False):
     message["Date"] = format_datetime(datetime.now(timezone.utc))
     domain = settings.sender.rsplit("@", 1)[1]
     if content is None:
-        message["Subject"] = "Проверка уведомлений монитора домашней сети"
+        message["Subject"] = "LAN Monitor email test"
         message["Message-ID"] = make_msgid(domain=domain)
-        message.set_content("Тестовое письмо от монитора локальной сети.")
+        message.set_content("This is a test email from LAN Monitor.")
         return message
 
     if identity is None:
@@ -82,7 +82,7 @@ def build_message(settings, content=None, *, identity=None, example=False):
     else:
         digest = hashlib.sha256(f"{settings.recipient}|{identity}".encode()).hexdigest()[:32]
         message["Message-ID"] = f"<lan-monitor.{digest}@{domain}>"
-    message["Subject"] = f"[Пример] {content.subject}" if example else content.subject
+    message["Subject"] = f"[Example] {content.subject}" if example else content.subject
     plain, html = render(content, example)
     message.set_content(plain)
     message.add_alternative(html, subtype="html")
@@ -180,7 +180,7 @@ def deliver_unknown_digest(events_db, state, settings, password, last_end):
 def deliver_weekly_digest(events_db, state, settings, password, labels, end):
     start = shift_window(end, -WEEKLY_PERIOD)
     rows = presence_sessions(events_db, start, end)
-    devices = [(labels.get(mac, f"Без подписи · {mac}"), sessions) for mac, sessions in rows.items()]
+    devices = [(labels.get(mac, f"Unlabeled · {mac}"), sessions) for mac, sessions in rows.items()]
     devices.sort(key=lambda device: device[0].casefold())
     content = digest_content(start, end, devices)
     send_message(settings, password, build_message(settings, content, identity=f"weekly-digest:{end}"))
@@ -189,11 +189,12 @@ def deliver_weekly_digest(events_db, state, settings, password, labels, end):
     print(f"SMTP accepted the weekly report for {len(devices)} device(s)", flush=True)
 
 
-def deliver(events_path, cursor_path, settings, password, labels):
+def deliver(events_path, cursor_path, settings, password, labels_path):
     events_uri = events_path.resolve().as_uri() + "?mode=ro"
     lock_path = cursor_path.with_suffix(".lock")
     with lock_path.open("a") as lock, closing(sqlite3.connect(events_uri, uri=True)) as events_db:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        labels, _ = known_devices(events_db, labels_path)
         with closing(sqlite3.connect(cursor_path)) as cursor_db:
             cursor_db.execute("CREATE TABLE IF NOT EXISTS cursor (id INTEGER PRIMARY KEY CHECK (id = 1), last_event INTEGER NOT NULL)")
             cursor_db.execute("""
@@ -288,8 +289,7 @@ def main():
             send_message(settings, password, message)
             print(f"SMTP accepted the test email {message['Message-ID']}")
         else:
-            labels, _ = load_devices(args.labels)
-            deliver(args.db, args.cursor, settings, password, labels)
+            deliver(args.db, args.cursor, settings, password, args.labels)
     except smtplib.SMTPResponseException as error:
         sys.exit(f"SMTP returned {error.smtp_code} ({type(error).__name__}); pending alerts will be retried")
     except (OSError, sqlite3.Error) as error:

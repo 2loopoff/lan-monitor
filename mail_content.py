@@ -17,25 +17,25 @@ class Content:
 def interval_label(start, end):
     first = datetime.fromtimestamp(start, TIME_ZONE)
     last = datetime.fromtimestamp(end, TIME_ZONE)
-    finish = last.strftime("%H:%M" if first.date() == last.date() else "%d.%m %H:%M")
-    return f"{first:%d.%m %H:%M}–{finish}"
+    finish = last.strftime("%H:%M" if first.date() == last.date() else "%Y-%m-%d %H:%M")
+    return f"{first:%Y-%m-%d %H:%M}–{finish}"
 
 
 def duration(seconds):
     minutes = int(seconds // 60)
     if not minutes:
-        return "меньше минуты"
+        return "less than a minute"
     hours, minutes = divmod(minutes, 60)
     if not hours:
-        return f"{minutes} мин"
-    return f"{hours} ч {minutes:02} мин" if minutes else f"{hours} ч"
+        return f"{minutes} min"
+    return f"{hours} h {minutes:02} min" if minutes else f"{hours} h"
 
 
 def alert_content(event):
     _, observed_at, ip, mac = event
     local_time = datetime.fromtimestamp(observed_at, TIME_ZONE)
-    detail = f"🕒 {local_time:%d.%m %H:%M %Z} · IP {ip} · MAC {mac}"
-    return Content("🚨 Новое устройство в локальной сети", "", [(detail, [])])
+    detail = f"🕒 {local_time:%Y-%m-%d %H:%M %Z} · IP {ip} · MAC {mac}"
+    return Content("🚨 New device on the local network", "", [(detail, [])])
 
 
 def session_label(start, end):
@@ -46,7 +46,7 @@ def session_label(start, end):
 
 def digest_content(start, end, devices, *, unknown_only=False):
     period = interval_label(start, end)
-    sections = [] if devices else [("За этот период записей нет.", [])]
+    sections = [] if devices else [("No observations in this period.", [])]
     for name, sessions in devices:
         total = sum(last - first for first, last in sessions)
         label = f"{name} — {duration(total)}"
@@ -55,12 +55,12 @@ def digest_content(start, end, devices, *, unknown_only=False):
             sections.append((f"❓ {label}", [times]))
         else:
             sections.append((label, []))
-    subject = "🛡️ Новые MAC за 12 часов" if unknown_only else "📊 Кто был в сети за неделю"
+    subject = "🛡️ New MAC addresses in the last 12 hours" if unknown_only else "📊 Weekly network activity"
     return Content(subject, f"🕒 {period} · {TIME_ZONE.key}", sections)
 
 
 def render(content, example=False):
-    example_note = "Пример оформления. Данные условные."
+    example_note = "Preview with sample data."
     lines = [content.intro] if content.intro else []
     if example:
         lines.insert(0, example_note)
@@ -79,10 +79,10 @@ def render(content, example=False):
     banner = f'<p style="color:#795411">{example_note}</p>' if example else ""
     intro = f'<p style="line-height:1.5">{escape(content.intro)}</p>' if content.intro else ""
     html = f"""<!doctype html>
-<html lang="ru"><body style="margin:0;background:#f2f5f9;color:#162638;font:15px Arial,sans-serif">
+<html lang="en"><body style="margin:0;background:#f2f5f9;color:#162638;font:15px Arial,sans-serif">
   <table role="presentation" align="center" width="100%" style="max-width:620px;background:#ffffff">
     <tr><td style="padding:22px 24px;background:#193755;color:#ffffff">
-      <div style="font-size:13px;color:#dce9f7">Монитор локальной сети</div>
+      <div style="font-size:13px;color:#dce9f7">LAN Monitor</div>
     </td></tr>
     <tr><td style="padding:12px 24px 20px">
       {banner}{intro}

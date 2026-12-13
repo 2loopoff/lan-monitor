@@ -63,6 +63,16 @@ CREATE TABLE IF NOT EXISTS presence_sessions (
 );
 CREATE UNIQUE INDEX IF NOT EXISTS open_presence_by_mac ON presence_sessions (mac) WHERE is_open = 1;
 CREATE INDEX IF NOT EXISTS presence_by_last_seen ON presence_sessions (last_seen);
+CREATE TABLE IF NOT EXISTS device_labels (
+    mac TEXT PRIMARY KEY,
+    name TEXT,
+    ip TEXT
+);
+CREATE TABLE IF NOT EXISTS scan_settings (
+    id INTEGER PRIMARY KEY CHECK (id = 1),
+    interval INTEGER NOT NULL,
+    unknown_silence INTEGER NOT NULL
+);
 """
 
 
@@ -83,6 +93,26 @@ def load_devices(path):
         if isinstance(entry, dict) and "ip" in entry:
             hints[mac] = IPv4Address(entry["ip"])
     return labels, hints
+
+
+def known_devices(db, path):
+    labels, hints = load_devices(path)
+    if not db.execute("SELECT 1 FROM sqlite_master WHERE name = 'device_labels'").fetchone():
+        return labels, hints
+    for mac, name, ip in db.execute("SELECT mac, name, ip FROM device_labels"):
+        hints.pop(mac, None)
+        if name is None:
+            labels.pop(mac, None)
+        else:
+            labels[mac] = name
+            if ip:
+                hints[mac] = IPv4Address(ip)
+    return labels, hints
+
+
+def scan_settings(db, interval, unknown_silence):
+    row = db.execute("SELECT interval, unknown_silence FROM scan_settings WHERE id = 1").fetchone()
+    return tuple(row) if row else (interval, unknown_silence)
 
 
 def reply_address(frame, own_mac, own_ip, requested):
@@ -242,7 +272,7 @@ def record_scan(db, seen, labels, timestamp, offline_after, max_gap, reset_cover
 
 
 def run(args):
-    labels, hints = load_devices(args.labels)
+    load_devices(args.labels)
     if args.network.prefixlen < 24 or not any(args.network.subnet_of(block) for block in PRIVATE_NETWORKS):
         raise ValueError("Choose one private IPv4 subnet of at most 256 addresses")
     if args.anchor not in args.network.hosts():
@@ -264,12 +294,14 @@ def run(args):
                 alert_marker.touch()
             except OSError as error:
                 logging.warning("Unable to initialize the mail trigger: %s", error)
-        hints.update({mac: IPv4Address(ip) for mac, ip in db.execute("SELECT mac, ip FROM devices") if mac in labels})
         interrupted = True
         last_error = None
         while True:
             started = time.monotonic()
+            interval, unknown_silence = scan_settings(db, args.interval, args.unknown_silence)
             try:
+                labels, hints = known_devices(db, args.labels)
+                hints.update({mac: IPv4Address(ip) for mac, ip in db.execute("SELECT mac, ip FROM devices") if mac in labels})
                 seen = scan(args.interface, args.network, args.anchor, hints)
             except (OSError, ValueError, RuntimeError, subprocess.SubprocessError) as error:
                 message = str(error)
@@ -279,18 +311,17 @@ def run(args):
                 interrupted = True
             else:
                 observed_at = time.time()
-                if record_scan(db, seen, labels, observed_at, args.offline_after, 2 * args.interval,
-                               interrupted, args.unknown_silence):
+                if record_scan(db, seen, labels, observed_at, max(args.offline_after, 2 * interval), 2 * interval,
+                               interrupted, unknown_silence):
                     try:
                         alert_marker.write_text(f"{observed_at}\n", encoding="ascii")
                     except OSError as error:
                         logging.warning("Unable to wake the mail service: %s", error)
-                hints.update({mac: IPv4Address(ip) for mac, ip in seen.items() if mac in labels})
                 if interrupted:
                     logging.info("Observation available on %s; %d devices seen", args.interface, len(seen))
                 interrupted = False
                 last_error = None
-            time.sleep(max(0, args.interval - (time.monotonic() - started)))
+            time.sleep(max(0, interval - (time.monotonic() - started)))
 
 
 def formatted_time(timestamp):
@@ -325,14 +356,17 @@ def status(db, labels, stale_after):
     return {"last_scan": formatted_time(observed_at), "scan_fresh": fresh, "devices": devices}
 
 
-def events(db, labels, args):
+def events(db, labels, args, *, before_id=None, urgent_only=False):
     limit = args.limit
     rows = db.execute("""
         SELECT * FROM events
         WHERE (? IS NULL OR mac = ?) AND (? = 0 OR new_unknown = 1) AND (? IS NULL OR id > ?)
+          AND (? IS NULL OR id < ?)
+          AND (? = 0 OR urgent_unknown = 1)
         ORDER BY CASE WHEN ? IS NOT NULL THEN id END ASC, id DESC
         LIMIT ?
-        """, (args.mac, args.mac, int(args.unknown_only), args.after_id, args.after_id, args.after_id, limit))
+        """, (args.mac, args.mac, int(args.unknown_only), args.after_id, args.after_id,
+              before_id, before_id, int(urgent_only), args.after_id, limit))
     result = []
     for row in rows:
         event = dict(row)
@@ -347,8 +381,7 @@ def events(db, labels, args):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--db", type=Path, default=Path("/var/lib/lan-monitor/presence.sqlite3"))
-    credential_dir = Path(os.environ.get("CREDENTIALS_DIRECTORY", "/etc/lan-monitor"))
-    parser.add_argument("--labels", type=Path, default=credential_dir / "devices.json")
+    parser.add_argument("--labels", type=Path, default=Path(os.environ.get("CREDENTIALS_DIRECTORY", "/etc/lan-monitor")) / "devices.json")
     commands = parser.add_subparsers(dest="command", required=True)
     monitor = commands.add_parser("run")
     monitor.add_argument("--interface", required=True)
@@ -376,10 +409,10 @@ def main():
             parser.error("--limit must be positive and --after-id must be nonnegative")
         if args.command == "status" and args.stale_after < 0:
             parser.error("--stale-after must be nonnegative")
-        labels, _ = load_devices(args.labels)
         with closing(sqlite3.connect(args.db.resolve().as_uri() + "?mode=ro", uri=True)) as db:
             db.row_factory = sqlite3.Row
             db.execute("BEGIN")
+            labels, _ = known_devices(db, args.labels)
             result = status(db, labels, args.stale_after) if args.command == "status" else events(db, labels, args)
         print(json.dumps(result, ensure_ascii=False, indent=2))
     except (OSError, ValueError, sqlite3.Error) as error:

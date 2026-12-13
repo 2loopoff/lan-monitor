@@ -1,6 +1,6 @@
-# LAN Monitor
+# LAN Monitor 2.0
 
-Monitor devices on a local IPv4 segment from a Linux host. The monitor records named and unnamed devices, their most recent responses, and a history of when they were seen. Optional email alerts and reports run through an authenticated SMTP service.
+Monitor devices on a local IPv4 segment from a Linux host. LAN Monitor records device presence and offers a DOS-style web dashboard, with optional email alerts and reports over authenticated SMTP.
 
 ## What it records
 
@@ -28,7 +28,7 @@ In `monitor.env`, set the interface, subnet, and an always-on reference device o
 
 `LAN_MONITOR_INTERVAL` sets the number of seconds between scans. `LAN_MONITOR_UNKNOWN_SILENCE` sets how many seconds an unlabeled MAC must go unseen before a return generates another alert. The example uses `15` and `300`, respectively.
 
-In `/etc/lan-monitor/devices.json`, use MAC addresses as keys and device labels as values. A value can also be an object with a `name` and an optional `ip` hint. Replace the sample entries or start with an empty object. Restart `lan-monitor.service` after changing the configuration or labels. [Example device configuration](examples/devices.example.json)
+In `/etc/lan-monitor/devices.json`, use MAC addresses as keys and device labels as values. A value can also be an object with a `name` and an optional `ip` hint. Replace the sample entries or start with an empty object. Dashboard edits to labels and scan settings are stored in SQLite and take precedence over these defaults. [Example device configuration](examples/devices.example.json)
 
 ## Status and history
 
@@ -39,6 +39,37 @@ sudo python3 /opt/lan-monitor/monitor.py events --unknown-only
 ```
 
 The CLI displays timestamps in UTC by default. To use the service timezone when running it manually, set `LAN_MONITOR_TIMEZONE` in the command environment. The database is stored in `/var/lib/lan-monitor/presence.sqlite3`.
+
+## Web dashboard
+
+The Overview shows labeled devices with presence indicators. Unknown devices that are online appear in red with their IP and MAC addresses. Detections shows alerts, Activity shows each device's hourly presence over the last 24 hours, and Log provides older events. Devices manages labels. Settings includes scan intervals, repeat alerts, and email status.
+
+Set `LAN_MONITOR_ADDRESS` to an address assigned to the host on the monitored subnet. The default `LAN_MONITOR_HTTP_PORT` is `80`; use another port if one is already in use. Install and start the dashboard after the monitor.
+
+```sh
+sudo install -d -m 0755 /opt/lan-monitor/dashboard
+sudo install -m 0644 dashboard.py /opt/lan-monitor/
+sudo install -m 0644 dashboard/index.html dashboard/style.css dashboard/dashboard.js \
+  dashboard/press-start-2p.ttf dashboard/font-OFL.txt /opt/lan-monitor/dashboard/
+sudo install -m 0644 lan-monitor-dashboard.service lan-monitor-dashboard-admin.service /etc/systemd/system/
+sudo systemctl daemon-reload
+sudo systemctl enable --now lan-monitor-dashboard.service
+```
+
+Open `http://<LAN_MONITOR_ADDRESS>/lan` from the monitored subnet. Include the port in the URL if you configured a non-default HTTP port. If you use a host firewall, allow the dashboard port only from the monitored subnet. Press Start 2P is served locally, with its license in `dashboard/font-OFL.txt`.
+
+LAN visitors can view the dashboard by default. Set `LAN_MONITOR_LAN_EDITS=1` and restart the dashboard to let anyone who can open it edit labels and scan settings. For private management instead, start the Unix-socket service and forward it over SSH from your workstation.
+
+```sh
+sudo systemctl enable --now lan-monitor-dashboard-admin.service
+```
+
+```sh
+ssh -NT -o ExitOnForwardFailure=yes \
+  -L 127.0.0.1:8791:/var/lib/lan-monitor/dashboard-admin.sock <user>@<monitor-host>
+```
+
+The SSH account needs access to the private socket. Open `http://127.0.0.1:8791/lan` on your workstation while forwarding is active. Removing a label preserves the device's history. Scan setting changes apply on the next pass.
 
 ## Email
 

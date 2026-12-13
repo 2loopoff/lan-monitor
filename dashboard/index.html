@@ -1,0 +1,86 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>LAN Monitor 2.0</title>
+  <link rel="stylesheet" href="/lan/style.css">
+  <script src="/lan/dashboard.js" defer></script>
+</head>
+<body>
+  <main class="screen">
+    <header class="top">
+      <div class="brand">
+        <h1>LAN Monitor</h1>
+        <span class="version">v2.0</span>
+      </div>
+      <nav aria-label="Dashboard sections">
+        <a href="#online">Overview</a>
+        <a href="#detections">Detections</a>
+        <a href="#activity">Activity</a>
+        <a href="#devices">Devices</a>
+        <a href="#settings">Settings</a>
+        <a href="#journal">Log</a>
+      </nav>
+    </header>
+
+    <p class="connection" id="connection" role="status" hidden></p>
+
+    <section id="online" aria-label="Network devices">
+      <ul class="devices" id="device-list"></ul>
+    </section>
+
+    <section id="detections" hidden>
+      <h2>Recent alerts</h2>
+      <ul class="journal" id="detection-list"></ul>
+    </section>
+
+    <section id="activity" hidden>
+      <h2>Activity over the last 24 hours</h2>
+      <p class="muted" id="activity-window"></p>
+      <div class="activity-axis" id="activity-axis" aria-hidden="true"></div>
+      <ul class="activity" id="activity-list"></ul>
+    </section>
+
+    <section id="devices" hidden>
+      <h2>Known devices</h2>
+      <ul class="devices" id="known-list"></ul>
+      <p class="muted admin-access" hidden>Edit labels in the <a href="http://127.0.0.1:8791/lan#devices">local management panel</a>.</p>
+      <form id="device-form" hidden>
+        <label>MAC <input name="mac" placeholder="00:11:22:33:44:55" maxlength="17" required></label>
+        <label>Name <input name="name" maxlength="80" required></label>
+        <label>IP address (optional) <input name="ip" placeholder="10.42.0.10"></label>
+        <button type="submit">Save device</button>
+      </form>
+    </section>
+
+    <section id="settings" hidden>
+      <h2>Scan settings</h2>
+      <dl id="current-settings" class="metrics"></dl>
+      <p class="muted admin-access" hidden>Edit settings in the <a href="http://127.0.0.1:8791/lan#settings">local management panel</a>.</p>
+      <form id="settings-form" hidden>
+        <label>Scan interval (seconds) <input name="interval" type="number" min="5" max="60" required></label>
+        <label>Absence before repeat alert (seconds) <input name="unknown_silence" type="number" min="1" required></label>
+        <button type="submit">Save settings</button>
+      </form>
+      <div class="settings-email">
+        <h2>Email</h2>
+        <dl class="metrics" id="mail-list"></dl>
+      </div>
+    </section>
+
+    <section id="journal" aria-labelledby="journal-title" hidden>
+      <h2 id="journal-title">Event log</h2>
+      <ul class="journal" id="event-list"></ul>
+      <nav class="pagination" aria-label="Log pages">
+        <a id="recent" href="/lan#journal" hidden>Latest entries</a>
+        <a id="older" hidden>Older entries →</a>
+      </nav>
+    </section>
+
+    <p id="form-message" role="status" hidden></p>
+
+    <noscript>Enable JavaScript to see the device list and event log.</noscript>
+  </main>
+</body>
+</html>
