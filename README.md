@@ -5,7 +5,7 @@ Monitor devices on a local IPv4 segment from a Linux host. LAN Monitor records d
 ## What it records
 
 - By default, the monitor checks one private IPv4 subnet of at most 256 addresses every 15 seconds. It uses MAC addresses to retain device identity across IP changes.
-- SQLite stores the events and observed presence intervals. A device is marked absent after two minutes without a response during continuous monitoring.
+- SQLite stores the events and observed presence intervals. A device is marked absent by default on the first successful scan that receives no response from it. Use the scanner's `--offline-after` option to set a longer grace period.
 - Both wired and wireless devices can appear if they share the monitored segment and answer ARP. Sleeping devices can miss probes. Presence intervals are estimates based on responses.
 
 ## Installation
@@ -42,7 +42,7 @@ The CLI displays timestamps in UTC by default. To use the service timezone when 
 
 ## Web dashboard
 
-The Overview shows labeled devices with presence indicators. Unknown devices that are online appear in red with their IP and MAC addresses. Detections shows alerts, Activity shows each device's hourly presence over the last 24 hours, and Log provides older events. Devices manages labels. Settings includes scan intervals, repeat alerts, and email status.
+The Overview shows labeled devices with presence indicators. Unknown devices that are online appear in red with their IP and MAC addresses. Detections shows alerts, Activity shows each device's hourly presence over the last 24 hours, and Log provides older events. Devices manages labels. Settings includes scan intervals, repeat alerts, and email status. The header displays an animated `SCANNING…` indicator during each network scan. The device list refreshes every five seconds.
 
 Set `LAN_MONITOR_ADDRESS` to an address assigned to the host on the monitored subnet. The default `LAN_MONITOR_HTTP_PORT` is `80`; use another port if one is already in use. Install and start the dashboard after the monitor.
 
@@ -89,4 +89,4 @@ At 09:00 and 21:00 the mail service sends a 12-hour report only when the interva
 
 The first mail run establishes a baseline from the existing event log. Email templates are in `mail_content.py`.
 
-When upgrading an existing installation, copy the updated files and reload systemd. Restart the monitor first so it can migrate the SQLite journal, then restart the mail timer and enable the mail path unit.
+When upgrading an existing installation, copy the updated files and reload systemd. Restart the monitor first so it can migrate the SQLite journal, then restart any installed dashboard services and the mail timer, and enable the mail path unit.

@@ -3,6 +3,7 @@
 
 import argparse
 from contextlib import closing
+import fcntl
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from ipaddress import IPv4Address, IPv4Network
 import json
@@ -16,7 +17,7 @@ import tomllib
 from urllib.parse import parse_qs
 
 from mailer import presence_sessions
-from monitor import DEFAULT_STALE_AFTER, TIME_ZONE, events, formatted_time, known_devices, scan_settings, status
+from monitor import DEFAULT_STALE_AFTER, SCAN_LOCK_SUFFIX, TIME_ZONE, events, formatted_time, known_devices, scan_settings, status
 
 
 ASSETS = {
@@ -36,6 +37,17 @@ def open_readonly(path):
     db = sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True, timeout=2)
     db.row_factory = sqlite3.Row
     return db
+
+
+def scan_in_progress(db_path):
+    try:
+        with db_path.with_suffix(SCAN_LOCK_SUFFIX).open("rb") as scan_lock:
+            fcntl.flock(scan_lock, fcntl.LOCK_SH | fcntl.LOCK_NB)
+    except BlockingIOError:
+        return True
+    except FileNotFoundError:
+        pass
+    return False
 
 
 def mail_status(server):
@@ -135,6 +147,14 @@ class Handler(BaseHTTPRequestHandler):
         if path in self.server.assets:
             body, content_type = self.server.assets[path]
             self.reply(200, body, content_type)
+            return
+        if path == "/lan/api/scan":
+            try:
+                scanning = scan_in_progress(self.server.db_path)
+            except OSError:
+                self.reply(503, b"Scan status unavailable")
+                return
+            self.json_reply(200, {"scanning": scanning})
             return
         if path != "/lan/api":
             self.reply(404, b"Not found")

@@ -4,6 +4,7 @@ const find = id => document.getElementById(id);
 const panels = Array.from(document.querySelectorAll("main > section"));
 const tabs = Array.from(document.querySelectorAll(".top nav a"));
 const connection = find("connection");
+const scanStatus = find("scan-status");
 const deviceForm = find("device-form");
 const settingsForm = find("settings-form");
 const message = find("form-message");
@@ -195,7 +196,19 @@ async function update() {
 
 async function poll() {
   await update();
-  window.setTimeout(poll, 15000);
+  window.setTimeout(poll, 5000);
+}
+
+async function pollScan() {
+  let scanning = false;
+  try {
+    const response = await fetch("/lan/api/scan", {cache: "no-store"});
+    if (response.ok) scanning = (await response.json()).scanning === true;
+  } catch {
+    scanning = false;
+  }
+  scanStatus.classList.toggle("active", scanning);
+  window.setTimeout(pollScan, 1000);
 }
 
 async function save(endpoint, data, success, afterSave) {
@@ -237,3 +250,4 @@ window.addEventListener("hashchange", () => {
 });
 showPanel();
 poll();
+pollScan();

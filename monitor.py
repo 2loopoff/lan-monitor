@@ -26,9 +26,10 @@ ARP_IPV4 = (1, 0x0800, 6, 4)
 BROADCAST = b"\xff" * 6
 PRIVATE_NETWORKS = tuple(IPv4Network(block) for block in ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16"))
 DEFAULT_INTERVAL = 15
-DEFAULT_OFFLINE_AFTER = 120
+DEFAULT_OFFLINE_AFTER = 0
 DEFAULT_STALE_AFTER = 60
 DEFAULT_UNKNOWN_SILENCE = 300
+SCAN_LOCK_SUFFIX = ".scan.lock"
 TIME_ZONE = ZoneInfo(os.environ.get("LAN_MONITOR_TIMEZONE", "UTC"))
 
 SCHEMA = """
@@ -233,10 +234,11 @@ def record_scan(db, seen, labels, timestamp, offline_after, max_gap, reset_cover
                     ), d.first_seen)) AS started_at FROM devices AS d
                 ) WHERE last_seen >= started_at
                 """, (previous[1],))
+        expire_before = timestamp - offline_after if offline_after else None
         db.execute("""
             UPDATE presence_sessions SET is_open = 0
             WHERE is_open = 1 AND (? = 1 OR last_seen <= ?)
-            """, (int(not continuous), timestamp - offline_after))
+            """, (int(not continuous), expire_before))
 
         devices = {row[0]: row[1:] for row in db.execute("SELECT mac, ip, last_seen, online FROM devices")}
         for mac, ip in sorted(seen.items()):
@@ -264,6 +266,7 @@ def record_scan(db, seen, labels, timestamp, offline_after, max_gap, reset_cover
             absence = timestamp - max(last_seen, continuous_since)
             if online and mac not in seen and absence >= offline_after:
                 db.execute("UPDATE devices SET online = 0 WHERE mac = ?", (mac,))
+                db.execute("UPDATE presence_sessions SET is_open = 0 WHERE mac = ? AND is_open = 1", (mac,))
                 db.execute("INSERT INTO events (observed_at, kind, mac, ip, new_unknown) VALUES (?, 'disappeared', ?, ?, 0)",
                            (timestamp, mac, ip))
 
@@ -277,8 +280,8 @@ def run(args):
         raise ValueError("Choose one private IPv4 subnet of at most 256 addresses")
     if args.anchor not in args.network.hosts():
         raise ValueError("The reference host must be a usable address in the selected subnet")
-    if args.interval < 5 or args.offline_after < 2 * args.interval:
-        raise ValueError("Use an interval of at least five seconds and an absence threshold of two intervals or more")
+    if args.interval < 5 or (args.offline_after != 0 and args.offline_after < 2 * args.interval):
+        raise ValueError("Use an interval of at least five seconds and an absence threshold of zero or at least two intervals")
     if args.unknown_silence <= 0:
         raise ValueError("The repeat-alert silence must be positive")
 
@@ -302,7 +305,9 @@ def run(args):
             try:
                 labels, hints = known_devices(db, args.labels)
                 hints.update({mac: IPv4Address(ip) for mac, ip in db.execute("SELECT mac, ip FROM devices") if mac in labels})
-                seen = scan(args.interface, args.network, args.anchor, hints)
+                with args.db.with_suffix(SCAN_LOCK_SUFFIX).open("a") as scan_lock:
+                    fcntl.flock(scan_lock, fcntl.LOCK_EX)
+                    seen = scan(args.interface, args.network, args.anchor, hints)
             except (OSError, ValueError, RuntimeError, subprocess.SubprocessError) as error:
                 message = str(error)
                 if message != last_error:
@@ -311,7 +316,8 @@ def run(args):
                 interrupted = True
             else:
                 observed_at = time.time()
-                if record_scan(db, seen, labels, observed_at, max(args.offline_after, 2 * interval), 2 * interval,
+                offline_after = max(args.offline_after, 2 * interval) if args.offline_after else 0
+                if record_scan(db, seen, labels, observed_at, offline_after, 2 * interval,
                                interrupted, unknown_silence):
                     try:
                         alert_marker.write_text(f"{observed_at}\n", encoding="ascii")
@@ -388,7 +394,8 @@ def main():
     monitor.add_argument("--network", required=True, type=IPv4Network)
     monitor.add_argument("--anchor", required=True, type=IPv4Address)
     monitor.add_argument("--interval", type=int, default=DEFAULT_INTERVAL)
-    monitor.add_argument("--offline-after", type=int, default=DEFAULT_OFFLINE_AFTER)
+    monitor.add_argument("--offline-after", type=int, default=DEFAULT_OFFLINE_AFTER,
+                         help="Seconds without a response before marking offline (0: first missed scan)")
     monitor.add_argument("--unknown-silence", type=int, default=DEFAULT_UNKNOWN_SILENCE,
                          help="Seconds since the last observation before an unlabeled MAC can alert again")
     current = commands.add_parser("status")
