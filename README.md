@@ -1,4 +1,4 @@
-# LAN Monitor 2.1
+# LAN Monitor 2.2
 
 **Stable release**
 
@@ -8,15 +8,14 @@ See what’s on your local network, spot unfamiliar devices, and look back at wh
 
 *Screenshots use fictional devices and example addresses.*
 
-## What’s new in 2.1
+## What’s new in 2.2
 
-- **Live scan indicator.** The animated `SCANNING…` indicator appears while a network scan is running.
-- **Faster offline detection.** By default, a device goes offline on the first successful scan that receives no response from it. Its next reply brings it back online.
-- **Quicker dashboard updates.** The device list refreshes every five seconds. The default network scan interval is 15 seconds.
+- **Resolved detections leave the alert list.** Labeling a device clears its entries from Detections. Its connection history stays in Log.
+- **Readable timestamps.** Detections and Log give the date and time their own space next to the event. Narrow screens put the date and time above each entry.
 
 ## Explore the dashboard
 
-**Overview** gives known devices a name and a presence light. An unlabeled device appears in red with its IP and MAC addresses. **Detections** shows first sightings and returns that triggered an alert. **Log** keeps the broader connection history.
+**Overview** gives known devices a name and a presence light. An unlabeled device appears in red with its IP and MAC addresses. **Detections** shows alerts for devices that are still unlabeled. **Log** keeps the broader connection history.
 
 **Activity** shows one row per device, with hourly presence and total observed time over the last 24 hours.
 

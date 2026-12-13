@@ -90,12 +90,13 @@ def activity_snapshot(db, labels, end):
 
 def snapshot(server, before, include_activity):
     query = argparse.Namespace(limit=PAGE_SIZE + 1, mac=None, unknown_only=False, after_id=None)
+    alert_query = argparse.Namespace(limit=PAGE_SIZE, mac=None, unknown_only=False, after_id=None)
     with closing(open_readonly(server.db_path)) as db:
         db.execute("BEGIN")
         labels, hints = known_devices(db, server.label_path)
         current = status(db, labels, DEFAULT_STALE_AFTER)
         history = events(db, labels, query, before_id=before)
-        current["detections"] = events(db, labels, query, urgent_only=True)[:PAGE_SIZE]
+        current["detections"] = events(db, labels, alert_query, unlabeled_alerts_only=True)
         interval, silence = scan_settings(db, server.interval, server.silence)
         if include_activity:
             current["activity"] = activity_snapshot(db, labels, time.time())

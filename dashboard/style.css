@@ -91,7 +91,7 @@ ul { padding: 0; margin: 0; list-style: none; }
 .device.overview-known { grid-template-columns: minmax(0, 1fr); }
 .overview-unknown { color: var(--red); border-left: 2px solid currentColor; padding-left: .65rem; }
 .device.overview-unknown .mark, .device.overview-unknown .detail { color: inherit; }
-.event { grid-template-columns: 12ch minmax(0, 1fr); }
+.event { grid-template-columns: max-content minmax(0, 1fr); }
 .device .detail, .event time, .muted { color: var(--muted); }
 .device strong { font-weight: 700; }
 .device .name, .event .event-text { overflow-wrap: anywhere; min-width: 0; }
@@ -147,7 +147,7 @@ dd { margin: 0; overflow-wrap: anywhere; }
 @media (max-width: 39rem) {
   .device { grid-template-columns: minmax(0, 1fr) 12ch; }
   .device .mac, .device .actions { grid-column: 1 / -1; }
-  .event { grid-template-columns: 11ch minmax(0, 1fr); gap: .2rem .75rem; }
+  .event { gap: .2rem .75rem; }
   .activity-axis, .activity-row { grid-template-columns: minmax(0, 1fr) auto; gap: .18rem .6rem; }
   .activity-ticks, .activity-track { grid-column: 1 / -1; }
   .activity-total { grid-column: 2; grid-row: 1; }

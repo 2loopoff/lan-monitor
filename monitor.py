@@ -362,25 +362,30 @@ def status(db, labels, stale_after):
     return {"last_scan": formatted_time(observed_at), "scan_fresh": fresh, "devices": devices}
 
 
-def events(db, labels, args, *, before_id=None, urgent_only=False):
-    limit = args.limit
-    rows = db.execute("""
+def events(db, labels, args, *, before_id=None, unlabeled_alerts_only=False):
+    urgent_filter = "AND urgent_unknown = 1" if unlabeled_alerts_only else ""
+    order = "ASC" if args.after_id is not None else "DESC"
+    rows = db.execute(f"""
         SELECT * FROM events
         WHERE (? IS NULL OR mac = ?) AND (? = 0 OR new_unknown = 1) AND (? IS NULL OR id > ?)
           AND (? IS NULL OR id < ?)
-          AND (? = 0 OR urgent_unknown = 1)
-        ORDER BY CASE WHEN ? IS NOT NULL THEN id END ASC, id DESC
+          {urgent_filter}
+        ORDER BY id {order}
         LIMIT ?
         """, (args.mac, args.mac, int(args.unknown_only), args.after_id, args.after_id,
-              before_id, before_id, int(urgent_only), args.after_id, limit))
+              before_id, before_id, -1 if unlabeled_alerts_only else args.limit))
     result = []
     for row in rows:
+        if unlabeled_alerts_only and row["mac"] in labels:
+            continue
         event = dict(row)
         event["observed_at"] = formatted_time(event["observed_at"])
         event["name"] = labels.get(event["mac"])
         event["new_unknown"] = bool(event["new_unknown"])
         event["urgent_unknown"] = bool(event.get("urgent_unknown", event["new_unknown"]))
         result.append(event)
+        if len(result) >= args.limit:
+            break
     return result
 
 
